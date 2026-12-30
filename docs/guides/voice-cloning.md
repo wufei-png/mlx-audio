@@ -7,7 +7,7 @@ Several MLX Audio models can clone a speaker's voice from a short reference audi
 | Model | Method | Reference Audio Required | Notes |
 |-------|--------|--------------------------|-------|
 | **CSM / MisoTTS** | `--ref_audio` CLI / `ref_audio` kwarg | Yes (WAV) | Sesame-style conversational speech models |
-| **Qwen3-TTS Base** | `ref_audio` + `ref_text` kwargs | Yes | Include the full transcript for in-context cloning |
+| **Qwen3-TTS Base** | `ref_audio` + `ref_text` kwargs | Yes (WAV) | Include a transcript for in-context cloning |
 | **OmniVoice** | `ref_audio` + `ref_text` kwargs | Yes (WAV) + transcript recommended | 646+ language zero-shot cloning, best with prompt preprocessing |
 | **Spark** | `ref_audio` kwarg | Yes | SparkTTS voice cloning |
 | **Chatterbox** | `ref_audio` kwarg | Yes | Expressive multilingual TTS |
@@ -48,69 +48,67 @@ for result in model.generate(
 
 ## Qwen3-TTS
 
-Choose a [Qwen3-TTS variant](../models/tts/qwen3-tts.md#model-variants) based on how you want to control the voice.
-
-| Goal | Variant | Python method | Voice controls |
-|------|---------|---------------|----------------|
-| Clone a recorded speaker | Base | `generate()` | One `ref_audio` clip and its matching `ref_text` |
-| Direct a preset speaker's delivery | CustomVoice | `generate_custom_voice()` | `speaker` and optional `instruct` (1.7B only) |
-| Describe a new voice | VoiceDesign | `generate_voice_design()` | `instruct` |
-
-### Base: Clone a recorded speaker
-
-Record yourself saying “The rain stopped just before noon. We took the long way home.” Save just those two sentences as `reference.wav`. Set `ref_text` to the full transcript. A file path is treated as literal text. Use `text` for the new words you want to hear.
+For in-context cloning with Qwen3-TTS Base, pass a short recording in `ref_audio` and its full transcript in `ref_text`. A file path in `ref_text` is treated as literal text. If you trim the recording, update the transcript to match. A mismatch can cause unusually long output.
 
 ```python
 from mlx_audio.tts.utils import load_model
 
 model = load_model("mlx-community/Qwen3-TTS-12Hz-0.6B-Base-bf16")
+
 results = list(model.generate(
-    text="By the time we got home, the sun was out.",
-    ref_audio="reference.wav",
-    ref_text="The rain stopped just before noon. We took the long way home.",
+    text="Hello, welcome to MLX-Audio!",
+    ref_audio="sample_audio.wav",
+    ref_text="This is what my voice sounds like.",
 ))
-audio = results[0].audio
+
+audio = results[0].audio  # mx.array
 ```
 
-!!! warning "Keep the clip and transcript in sync"
-    A partial transcript can cause unusually long or repetitive output. If you trim the clip to the first sentence, also shorten `ref_text` to `"The rain stopped just before noon."`.
+Base rejects `voice` or `instruct` with `ref_audio`. To direct a preset speaker's delivery, use CustomVoice 1.7B.
 
-With a speech tokenizer that has an encoder, Base uses the clip and transcript for in-context learning (ICL). If you omit `ref_text` in a direct `model.generate()` call, Base can use the speaker encoder to extract a speaker embedding from the clip. It does not run Whisper.
+### CustomVoice (Emotion Control)
 
-Base has no preset voices. Passing `voice` or `instruct` with `ref_audio` raises `ValueError`. For an expressive clone, record the reference in the style you want.
-
-### CustomVoice: Direct a preset speaker
-
-Choose a [preset speaker](../models/tts/qwen3-tts.md#available-speakers) such as `Ryan` or `Aiden` with `speaker` (`--voice` on the CLI). Use the 1.7B model for emotion or style instructions. The 0.6B model ignores `instruct`. CustomVoice and VoiceDesign do not support reference cloning.
+The CustomVoice variant lets you combine a predefined voice with emotion and style instructions:
 
 ```python
-from mlx_audio.tts.utils import load_model
-
 model = load_model("mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16")
+
 results = list(model.generate_custom_voice(
     text="I'm so excited to meet you!",
-    speaker="Ryan",
+    speaker="Vivian",
     language="English",
-    instruct="Speak with a bright, excited tone.",
+    instruct="Very happy and excited.",
 ))
-audio = results[0].audio
 ```
 
-### VoiceDesign: Describe a new voice
+### VoiceDesign (Create Any Voice)
 
-Describe the speaker and delivery in `instruct` without choosing a preset or supplying audio.
+The VoiceDesign variant creates a voice from a text description -- no reference audio needed:
 
 ```python
-from mlx_audio.tts.utils import load_model
-
 model = load_model("mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16")
+
 results = list(model.generate_voice_design(
-    text="Welcome back. It's good to see you.",
+    text="Big brother, you're back!",
     language="English",
-    instruct="A warm, low-pitched voice with a gentle, unhurried delivery.",
+    instruct="A cheerful young female voice with high pitch and energetic tone.",
 ))
-audio = results[0].audio
 ```
+
+### Available Qwen3-TTS Models
+
+| Model | Method | Description |
+|-------|--------|-------------|
+| `Qwen3-TTS-12Hz-0.6B-Base-bf16` | `generate()` | Fast voice cloning, no preset voices |
+| `Qwen3-TTS-12Hz-1.7B-Base-bf16` | `generate()` | Higher-quality voice cloning, no preset voices |
+| `Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16` | `generate_custom_voice()` | Voices + emotion |
+| `Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16` | `generate_custom_voice()` | Better emotion control |
+| `Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16` | `generate_voice_design()` | Create any voice from a description |
+
+### Available Speakers (CustomVoice only)
+
+- **Chinese:** `Vivian`, `Serena`, `Uncle_Fu`, `Dylan` (Beijing Dialect), `Eric` (Sichuan Dialect)
+- **English:** `Ryan`, `Aiden`
 
 ## Ming Omni TTS
 
@@ -141,17 +139,17 @@ See the [Ming Omni TTS model page](../models/tts/index.md) for detailed cookbook
 
 ### Providing Reference Text
 
-For Qwen3-TTS Base, the CLI and the Python `generate_audio()` wrapper transcribe the clip when you supply `ref_audio` without `ref_text` and an STT model is configured. The default is Whisper large-v3-turbo. This example uses Whisper tiny with the same `reference.wav` as above.
+With Qwen3-TTS Base, calling `model.generate()` with `ref_audio` alone can use a speaker embedding without running Whisper. The CLI and `generate_audio()` wrapper transcribe the clip if you omit `ref_text` and an STT model is configured. The default is Whisper:
 
 ```bash
 mlx_audio.tts.generate \
     --model mlx-community/Qwen3-TTS-12Hz-0.6B-Base-bf16 \
     --text "Cloned speech output." \
     --ref_audio reference.wav \
-    --stt_model mlx-community/whisper-tiny-asr-fp16
+    --stt_model mlx-community/whisper-large-v3-turbo-asr-fp16
 ```
 
-To skip transcription and ensure an exact match, pass `--ref_text "The rain stopped just before noon. We took the long way home."` for the full clip.
+Providing the transcript yourself avoids loading the STT model and speeds up generation.
 
 ## OmniVoice
 
